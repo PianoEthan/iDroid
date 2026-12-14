@@ -346,8 +346,8 @@ public final class SettingsActivity extends Activity {
             });
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             ui.switchRow(guest, getString(R.string.nav_button), getString(R.string.nav_button_detail),
-                    prefs.getBoolean(QuickButton.ENABLED, false),
-                    (button, checked) -> prefs.edit().putBoolean(QuickButton.ENABLED, checked).apply());
+                    prefs.getBoolean(SidebarHandle.ENABLED, false),
+                    (button, checked) -> prefs.edit().putBoolean(SidebarHandle.ENABLED, checked).apply());
             ui.switchRow(guest, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());

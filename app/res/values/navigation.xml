@@ -14,11 +14,22 @@
     <string name="nav_limited">Unverified</string>
     <string name="nav_enable_assist">Enable iOS AssistiveTouch</string>
     <string name="nav_control_hint">Tap for Control Center, hold for Notification Center</string>
-    <string name="nav_title">Guest quick actions</string>
+    <string name="nav_title">Quick controls</string>
     <string name="nav_detail">AssistiveTouch, Wi-Fi, location and guest controls</string>
-    <string name="nav_button">Floating quick actions button</string>
-    <string name="nav_button_detail">Tap to open guest quick actions. Hold to go Home in iOS. Drag to move the button.</string>
+    <string name="nav_button">Quick sidebar</string>
+    <string name="nav_button_detail">Swipe inward from the edge handle to open quick controls. Choose Back to Android to exit full screen.</string>
     <string name="nav_confirm_restart">Restart the current iOS guest?</string>
+    <string name="nav_assist_label">AssistiveTouch</string>
+    <string name="nav_control_label">Control Center</string>
+    <string name="nav_notifications">Notifications</string>
+    <string name="nav_bluetooth_label">Bluetooth</string>
+    <string name="nav_wifi_label">Wi-Fi</string>
+    <string name="nav_location_label">Location</string>
+    <string name="nav_switch_label">Switch system</string>
+    <string name="nav_hold">Hold to restart</string>
+    <string name="nav_android">Back to Android</string>
+    <string name="nav_close">Close menu</string>
     <string name="nav_back">Back</string>
     <string name="nav_switcher">App Switcher</string>
+    <string name="nav_home">Home</string>
 </resources>
