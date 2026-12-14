@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:49:07 +0800
+Subject: [PATCH] Discard transient depth at final memoryless MSAA resolve
+
+Skip the final store of independent clear-only memoryless depth when the source color can also be discarded. Keep stores on interrupted passes, late store decisions, stencil and depth resolves.
+
+Upstream-Status: Inappropriate [iDroid mobile tile bandwidth optimization]
+Signed-off-by: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
+---
+ .../metal2vulkan-runtime/src/render_pass.rs   | 29 +++++++++++++++++--
+ .../metal2vulkan-runtime/src/tests/layouts.rs | 12 +++++++-
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index d5bebebe63af8367cd3103b137cc25e3aa899a3a..151c77068e8436964bd0d1a5404f5cab483abe1b 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -129,6 +129,9 @@ pub(crate) struct Shape {
+     depth_stencil_resolve: Option<(u32, vk::ResolveModeFlags, vk::ResolveModeFlags)>,
+ }
+ 
++// Colour slots occupy the low eight bits of the optional store mask.
++pub(crate) const DISCARD_DEPTH: u32 = 1 << 8;
++
+ impl Shape {
+     /// The object a pipeline of `form` is made against, of the own inputs form where `inputs`,
+     /// else of the no inputs form: its attachments loaded and stored, the colours of the own
+@@ -184,6 +187,9 @@ impl Shape {
+                 shape.attachments[at as usize].store = vk::AttachmentStoreOp::DONT_CARE;
+             }
+         }
++        if let Some(at) = self.depth_stencil.filter(|_| mask & DISCARD_DEPTH != 0) {
++            shape.attachments[at as usize].store = vk::AttachmentStoreOp::DONT_CARE;
++        }
+         shape
+     }
+ 
+@@ -738,10 +744,9 @@ pub(crate) fn discardable(pass: &Pass, desc: &RenderPassDescriptor) -> u32 {
+     // itself only has to survive an interruption, handled by the regular store variant.
+     if pass.resolving {
+         let [Some(t)] = pass.colors.as_slice() else { return 0 };
+-        // Depth, stencil and the resolve target keep their own stores. A copy from
+-        // the resolved image does not need the original multisample colour either.
++        // The resolve target keeps its own store, including when copied out.
+         let a = &desc.color_attachments[0];
+-        return u32::from(
++        let color = u32::from(
+             pass.layers == 1
+                 && pass.planes.is_empty()
+                 && desc.visibility_result_buffer.is_none()
+@@ -752,6 +757,24 @@ pub(crate) fn discardable(pass: &Pass, desc: &RenderPassDescriptor) -> u32 {
+                 && matches!(a.load_action, LoadAction::Clear | LoadAction::DontCare)
+                 && t.texture.descriptor().storage_mode == crate::StorageMode::Memoryless,
+         );
++        // A separate memoryless depth buffer need only survive an interruption. Never
++        // discard a combined format, a late store, or a depth resolve's source here.
++        let depth = &desc.depth_attachment;
++        if color != 0
++            && pass.stencil.is_none()
++            && depth.store_action == StoreAction::DontCare
++            && depth.load_action == LoadAction::Clear
++            && depth.resolve_texture.is_none()
++            && pass.depth.as_ref().is_some_and(|t| {
++                t.attachment.aspects == vk::ImageAspectFlags::DEPTH
++                    && t.resolve.is_none()
++                    && t.stand_in.is_none()
++                    && t.texture.descriptor().storage_mode == crate::StorageMode::Memoryless
++            })
++        {
++            return color | DISCARD_DEPTH;
++        }
++        return color;
+     }
+     if pass.colors.len() < 2
+         || pass.samples != vk::SampleCountFlags::TYPE_1
+diff --git a/crates/metal2vulkan-runtime/src/tests/layouts.rs b/crates/metal2vulkan-runtime/src/tests/layouts.rs
+index 405c0eb4df68733ed65b74528202de9cd0c539df..2f6b616392c910783472fa76b59d65c4f170d189 100644
+--- a/crates/metal2vulkan-runtime/src/tests/layouts.rs
++++ b/crates/metal2vulkan-runtime/src/tests/layouts.rs
+@@ -2162,7 +2162,7 @@ mod on_device {
+     }
+ 
+     #[test]
+-    fn render_area_hint_keeps_resolve_full_and_discards_only_the_msaa_source() {
++    fn render_area_hint_keeps_resolve_full_and_discards_transient_msaa_attachments() {
+         each_device("memoryless colour resolve", |name, _, device| {
+             let mut td =
+                 TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, 128, 128);
+@@ -2183,6 +2183,16 @@ mod on_device {
+             let pass = crate::pass::Pass::check(&device, &d).unwrap();
+             assert_eq!(pass.render_area.extent.width, 128, "{name}: full resolve");
+             assert_eq!(crate::render_pass::discardable(&pass, &d), 1);
++            td.pixel_format = PixelFormat::Depth16Unorm;
++            d.depth_attachment.texture = Some(device.new_texture_for_views(&td).unwrap());
++            let pass = crate::pass::Pass::check(&device, &d).unwrap();
++            assert_eq!(
++                crate::render_pass::discardable(&pass, &d),
++                1 | crate::render_pass::DISCARD_DEPTH
++            );
++            d.depth_attachment.store_action = StoreAction::Unknown;
++            assert_eq!(crate::render_pass::discardable(&pass, &d), 1);
++            d.depth_attachment.store_action = StoreAction::DontCare;
+             let queue = device.new_command_queue(4).unwrap();
+             for interrupt in [false, true] {
+                 let green = u8::from(interrupt);
