@@ -32,10 +32,11 @@ static CMAcceleration acceleration(Vector3 v) {
 @interface PanelMotion : CMDeviceMotion {
 @public MotionSample sample;
   CMAttitude *orientation;
+  double timestamp;
 }
 @end
 @implementation PanelMotion
-- (NSTimeInterval)timestamp { return sample.time[Rotation] * 1e-9; }
+- (NSTimeInterval)timestamp { return timestamp; }
 - (CMAttitude *)attitude { return orientation; }
 - (double)heading { return sample.heading; }
 // Compass asks Core Motion for the calibration level separately. The inherited
@@ -93,16 +94,17 @@ static PanelSubscription *subscription(id owner, int kind) {
 }
 
 @implementation PanelSubscription
-- (id)convert:(MotionSample)s {
+- (id)convert:(MotionSample)s uptime:(double)uptime {
   switch (_kind) {
     case Accelerometer:
-      return [[CMAccelerometerData alloc] initWithAcceleration:inG(s.acceleration) andTimestamp:s.time[Accelerometer]*1e-9];
+      return [[CMAccelerometerData alloc] initWithAcceleration:inG(s.acceleration) andTimestamp:motionTime(&s, Accelerometer, uptime)];
     case Gyro:
-      return [[CMGyroData alloc] initWithRotationRate:s.rate andTimestamp:s.time[Gyro]*1e-9];
+      return [[CMGyroData alloc] initWithRotationRate:s.rate andTimestamp:motionTime(&s, Gyro, uptime)];
     case Magnetometer:
-      return [[CMMagnetometerData alloc] initWithMagneticField:s.field andTimestamp:s.time[Magnetometer]*1e-9];
+      return [[CMMagnetometerData alloc] initWithMagneticField:s.field andTimestamp:motionTime(&s, Magnetometer, uptime)];
     case Heading: {
-      if (!hasSensor(&s, Magnetometer)) return nil;
+      if (!hasSensor(&s, NorthReference)) return nil;
+      if (!hasSensor(&s, Magnetometer)) s.field = (Vector3){0};
       PanelHeading *h = [PanelHeading new];
       h->sample = s;
       h->date = NSDate.date;
@@ -120,7 +122,21 @@ static PanelSubscription *subscription(id owner, int kind) {
       return h;
     }
     default: {
-      if (!hasSensor(&s, Gravity) || !hasSensor(&s, Linear) || !hasSensor(&s, Gyro)) return nil;
+      // Game rotation still supplies tilt without a north reference. The third
+      // row of the device-to-world rotation gives world up in device axes.
+      if (!hasSensor(&s, NorthReference)) {
+        if (_frame == CMAttitudeReferenceFrameXMagneticNorthZVertical ||
+            _frame == CMAttitudeReferenceFrameXTrueNorthZVertical) return nil;
+        s.heading = s.headingError = -1;
+      }
+      if (!hasSensor(&s, Gravity)) {
+        s.gravity = (Vector3){9.80665f * 2 * (s.x*s.z - s.w*s.y),
+                             9.80665f * 2 * (s.y*s.z + s.w*s.x),
+                             9.80665f * (1 - 2 * (s.x*s.x + s.y*s.y))};
+      }
+      if (!hasSensor(&s, Linear)) s.linear = (Vector3){0};
+      if (!hasSensor(&s, Gyro)) s.rate = (Vector3){0};
+      if (!hasSensor(&s, Magnetometer)) s.field = (Vector3){0};
       // Android's world basis is east/north/up. Rotate into north/west/up,
       // or use the initial horizontal device X axis for arbitrary Z-vertical.
       if (isnan(_origin)) _origin = (_frame == CMAttitudeReferenceFrameXMagneticNorthZVertical) ? M_PI_2 :
@@ -131,6 +147,7 @@ static PanelSubscription *subscription(id owner, int kind) {
           .y = c*s.y - k*s.x, .z = c*s.z - k*s.w};
       PanelMotion *m = [PanelMotion new];
       m->sample = s;
+      m->timestamp = motionTime(&s, Rotation, uptime);
       m->orientation = [[CMAttitude alloc] initWithQuaternion:q];
       return m;
     }
@@ -150,7 +167,7 @@ static PanelSubscription *subscription(id owner, int kind) {
   if (paused || !hasSensor(&sample, type)) self.latest = nil;
   else if (sample.time[type] > _previous) {
     _previous = sample.time[type];
-    id item = [self convert:sample];
+    id item = [self convert:sample uptime:lastRead];
     if (item != self.latest) {
       self.latest = item;
       if (_callback && item) [_queue addOperationWithBlock:^{
@@ -189,6 +206,10 @@ static void startHeading(CLLocationManager *manager, SEL cmd) {
 static void stopHeading(id m, SEL cmd) { end(m, Heading); }
 static id heading(id m, SEL cmd) { return subscription(m, Heading).latest; }
 static BOOL available(id m, SEL cmd) { return YES; }
+static BOOL headingAvailable(id m, SEL cmd) {
+  MotionSample s;
+  return readMotion(&s) && hasSensor(&s, NorthReference);
+}
 
 // Replace only the public entry points used by Compass and Measure. No global
 // motion daemon, background feed or changes to unrelated apps.
@@ -209,7 +230,7 @@ __attribute__((constructor)) static void installMotion(void) {
       dispatch_async(sensors, ^{ paused = NO; });
     }];
     Class location = CLLocationManager.class;
-    replace(object_getClass(location), @selector(headingAvailable), (IMP)available);
+    replace(object_getClass(location), @selector(headingAvailable), (IMP)headingAvailable);
     replace(location, @selector(startUpdatingHeading), (IMP)startHeading);
     replace(location, @selector(stopUpdatingHeading), (IMP)stopHeading);
     replace(location, @selector(heading), (IMP)heading);
