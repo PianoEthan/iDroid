@@ -10,8 +10,9 @@ Signed-off-by: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
 ---
  crates/metal2vulkan-runtime/src/pass.rs       | 13 ++++++---
  .../metal2vulkan-runtime/src/render_pass.rs   |  2 +-
+ .../metal2vulkan-runtime/src/tests/labels.rs  |  1 +
  .../metal2vulkan-runtime/src/tests/layouts.rs | 29 +++++++++++++++++++
- 3 files changed, 39 insertions(+), 5 deletions(-)
+ 4 files changed, 40 insertions(+), 5 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
 index c76ad983aa993cf2c1d755a8c3e808bea7bbbb64..3ee231a29c8469e8fcc75c1c80d030d6339abdc3 100644
@@ -61,8 +62,20 @@ index 5c67f453601ce9266d88a91725b1141676ec99fe..7684c3cbfd30ebd8a9a8520fc3c3b8e7
      if pass.colors.len() < 2
          || pass.samples != vk::SampleCountFlags::TYPE_1
          || pass.layers != 1
+diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
+index 693bc60fe5b2ba6ee8d980f22a464602d20edc09..b7cfb3167b81ecfb5a163be096e2707107618671 100644
+--- a/crates/metal2vulkan-runtime/src/tests/labels.rs
++++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
+@@ -620,6 +620,7 @@ labels! {
+     LaterCellsPoints = "later_cells_points",
+     Layered = "layered",
+     RenderAreaHintDepthStencil = "render_area_hint_depth_stencil",
++    RenderAreaHintScratch = "render_area_hint_scratch",
+     RenderAreaHintAndClearUndefined = "render_area_hint_and_clear_undefined",
+     Layouts = "layouts",
+     LazyOwnInputs = "lazy_own_inputs",
 diff --git a/crates/metal2vulkan-runtime/src/tests/layouts.rs b/crates/metal2vulkan-runtime/src/tests/layouts.rs
-index e8c7281f6bc17ea61be73445876a91284ef03fc9..cc5d97c0874886ef3b4d48e0be30b5903863447c 100644
+index e8c7281f6bc17ea61be73445876a91284ef03fc9..0b2f7cd6bfa6e79c8a493abccfa1e5abfaf7b3ae 100644
 --- a/crates/metal2vulkan-runtime/src/tests/layouts.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/layouts.rs
 @@ -2432,6 +2432,35 @@ mod on_device {
@@ -71,7 +84,7 @@ index e8c7281f6bc17ea61be73445876a91284ef03fc9..cc5d97c0874886ef3b4d48e0be30b590
  
 +    #[test]
 +    fn render_area_hint_skips_only_discardable_memoryless_colours() {
-+        each_device("render_area_hint scratch", |name, _, device| {
++        each_device(Label::RenderAreaHintScratch, |name, _, device| {
 +            let mut td =
 +                TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, 128, 128);
 +            td.usage = TextureUsage::RENDER_TARGET;
@@ -82,7 +95,7 @@ index e8c7281f6bc17ea61be73445876a91284ef03fc9..cc5d97c0874886ef3b4d48e0be30b590
 +            desc.color_attachments[0].store_action = StoreAction::Store;
 +            desc.render_area_hint = Some([36, 40, 20, 24]);
 +            let area = |d: &RenderPassDescriptor| {
-+                let r = crate::pass::Pass::check(&device, d).unwrap().render_area;
++                let r = crate::pass::Pass::check(device.core(), d).unwrap().render_area;
 +                (r.offset.x, r.offset.y, r.extent.width, r.extent.height)
 +            };
 +            // Leave a hole at slot one: mask bits are attachment indices, not draw order.

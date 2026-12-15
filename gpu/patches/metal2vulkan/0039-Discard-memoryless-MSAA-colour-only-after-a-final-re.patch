@@ -9,8 +9,9 @@ Upstream-Status: Inappropriate [iDroid deferred render pass stores]
 Signed-off-by: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
 ---
  .../metal2vulkan-runtime/src/render_pass.rs   | 22 ++++++++-
+ .../metal2vulkan-runtime/src/tests/labels.rs  |  1 +
  .../metal2vulkan-runtime/src/tests/layouts.rs | 48 +++++++++++++++++++
- 2 files changed, 68 insertions(+), 2 deletions(-)
+ 3 files changed, 69 insertions(+), 2 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
 index 7684c3cbfd30ebd8a9a8520fc3c3b8e7a4694e08..733a7a05e20a51f8ebed59631de5f215afb3385c 100644
@@ -50,8 +51,20 @@ index 7684c3cbfd30ebd8a9a8520fc3c3b8e7a4694e08..733a7a05e20a51f8ebed59631de5f215
          || !pass.planes.is_empty()
          || pass.depth.is_some()
          || pass.stencil.is_some()
+diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
+index b7cfb3167b81ecfb5a163be096e2707107618671..4b1fd1ce4ae182e4eceee405ed69e34a3ac1a45d 100644
+--- a/crates/metal2vulkan-runtime/src/tests/labels.rs
++++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
+@@ -621,6 +621,7 @@ labels! {
+     Layered = "layered",
+     RenderAreaHintDepthStencil = "render_area_hint_depth_stencil",
+     RenderAreaHintScratch = "render_area_hint_scratch",
++    MemorylessColourResolve = "memoryless_colour_resolve",
+     RenderAreaHintAndClearUndefined = "render_area_hint_and_clear_undefined",
+     Layouts = "layouts",
+     LazyOwnInputs = "lazy_own_inputs",
 diff --git a/crates/metal2vulkan-runtime/src/tests/layouts.rs b/crates/metal2vulkan-runtime/src/tests/layouts.rs
-index cc5d97c0874886ef3b4d48e0be30b5903863447c..3c80df582a1c8bf646fb00b9e242d4ec4f4e4c91 100644
+index 0b2f7cd6bfa6e79c8a493abccfa1e5abfaf7b3ae..777f73bb5f31e1436b914f37c56099a6466ffdc0 100644
 --- a/crates/metal2vulkan-runtime/src/tests/layouts.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/layouts.rs
 @@ -2461,6 +2461,54 @@ mod on_device {
@@ -60,7 +73,7 @@ index cc5d97c0874886ef3b4d48e0be30b5903863447c..3c80df582a1c8bf646fb00b9e242d4ec
  
 +    #[test]
 +    fn render_area_hint_keeps_resolve_full_and_discards_only_the_msaa_source() {
-+        each_device("memoryless colour resolve", |name, _, device| {
++        each_device(Label::MemorylessColourResolve, |name, _, device| {
 +            let mut td =
 +                TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, 128, 128);
 +            td.usage = TextureUsage::RENDER_TARGET;
@@ -77,7 +90,7 @@ index cc5d97c0874886ef3b4d48e0be30b5903863447c..3c80df582a1c8bf646fb00b9e242d4ec
 +            c.texture = Some(device.new_texture_for_views(&td).unwrap());
 +            c.load_action = LoadAction::Clear;
 +            c.store_action = StoreAction::MultisampleResolve;
-+            let pass = crate::pass::Pass::check(&device, &d).unwrap();
++            let pass = crate::pass::Pass::check(device.core(), &d).unwrap();
 +            assert_eq!(pass.render_area.extent.width, 128, "{name}: full resolve");
 +            assert_eq!(crate::render_pass::discardable(&pass, &d), 1);
 +            let queue = device.new_command_queue(4).unwrap();
