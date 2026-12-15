@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:49:06 +0800
+Subject: [PATCH] Narrow scissored restores with discardable memoryless colours
+
+Use the final discard mask to recognize scratch attachments that cannot expose pixels outside the draw scissors. Keep whole visible clears and all interruption stores. Three render_area_hint tests passed on Adreno 830, including a sparse colour mask.
+
+Upstream-Status: Inappropriate [iDroid render area hints]
+Signed-off-by: PianoEthan <96724204+PianoEthan@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/pass.rs       | 13 ++++++---
+ .../metal2vulkan-runtime/src/render_pass.rs   |  2 +-
+ .../metal2vulkan-runtime/src/tests/layouts.rs | 29 +++++++++++++++++++
+ 3 files changed, 39 insertions(+), 5 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
+index c76ad983aa993cf2c1d755a8c3e808bea7bbbb64..3ee231a29c8469e8fcc75c1c80d030d6339abdc3 100644
+--- a/crates/metal2vulkan-runtime/src/pass.rs
++++ b/crates/metal2vulkan-runtime/src/pass.rs
+@@ -478,7 +478,8 @@ pub struct RenderPassDescriptor {
+     pub sample_positions: Vec<crate::SamplePosition>,
+     /// No Metal counterpart: optional Vulkan `renderArea` hint (`[x, y, width, height]`) when the
+     /// caller knows every draw in the pass is clipped within this rectangle. Applied only when
+-    /// load/store semantics preserve pixels outside the rectangle (every color attachment loads,
++    /// load/store semantics preserve pixels outside the rectangle (each color loads or is
++    /// discardable memoryless scratch,
+     /// any depth/stencil attachment loads or has `StoreAction::DontCare`, no resolves, no YCbCr or
+     /// stand-in copies). `None` renders the full pass reach.
+     pub render_area_hint: Option<[u32; 4]>,
+@@ -1557,13 +1558,17 @@ impl Pass {
+         };
+         if let Some([hx, hy, hw, hh]) = d.render_area_hint {
+             let mut has_target = false;
+-            let mut safe = !pass.resolving;
++            let mut safe = !pass.resolving && pass.planes.is_empty();
+             if safe {
+-                for t in pass.colors.iter().flatten().chain(pass.planes.iter()) {
++                // Only the scissored draws can see memoryless scratch. Keep its stores across
++                // interruptions, but allow its initial clear to cover just the same rectangle.
++                let scratch = crate::render_pass::discardable(&pass, d);
++                for (i, target) in pass.colors.iter().enumerate() {
++                    let Some(t) = target else { continue };
+                     has_target = true;
+                     if t.ycbcr.is_some()
+                         || t.stand_in.is_some()
+-                        || t.load != vk::AttachmentLoadOp::LOAD
++                        || (t.load != vk::AttachmentLoadOp::LOAD && scratch & (1 << i) == 0)
+                     {
+                         safe = false;
+                         break;
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index 5c67f453601ce9266d88a91725b1141676ec99fe..7684c3cbfd30ebd8a9a8520fc3c3b8e7a4694e08 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -733,7 +733,7 @@ impl Begun {
+ /// Only simple colour passes with a persistent output and cleared memoryless scratch.
+ /// Exclude visibility queries, late stores, internal copies, resolves and other planes. An
+ /// interrupted encoder must retain even the scratch contents until the resumed draws finish.
+-fn discardable(pass: &Pass, desc: &RenderPassDescriptor) -> u32 {
++pub(crate) fn discardable(pass: &Pass, desc: &RenderPassDescriptor) -> u32 {
+     if pass.colors.len() < 2
+         || pass.samples != vk::SampleCountFlags::TYPE_1
+         || pass.layers != 1
+diff --git a/crates/metal2vulkan-runtime/src/tests/layouts.rs b/crates/metal2vulkan-runtime/src/tests/layouts.rs
+index e8c7281f6bc17ea61be73445876a91284ef03fc9..cc5d97c0874886ef3b4d48e0be30b5903863447c 100644
+--- a/crates/metal2vulkan-runtime/src/tests/layouts.rs
++++ b/crates/metal2vulkan-runtime/src/tests/layouts.rs
+@@ -2432,6 +2432,35 @@ mod on_device {
+         });
+     }
+ 
++    #[test]
++    fn render_area_hint_skips_only_discardable_memoryless_colours() {
++        each_device("render_area_hint scratch", |name, _, device| {
++            let mut td =
++                TextureDescriptor::new(TextureType::Type2D, PixelFormat::RGBA8Unorm, 128, 128);
++            td.usage = TextureUsage::RENDER_TARGET;
++            td.storage_mode = StorageMode::Private;
++            let mut desc = RenderPassDescriptor::default();
++            desc.color_attachments[0].texture = Some(device.new_texture_for_views(&td).unwrap());
++            desc.color_attachments[0].load_action = LoadAction::Load;
++            desc.color_attachments[0].store_action = StoreAction::Store;
++            desc.render_area_hint = Some([36, 40, 20, 24]);
++            let area = |d: &RenderPassDescriptor| {
++                let r = crate::pass::Pass::check(&device, d).unwrap().render_area;
++                (r.offset.x, r.offset.y, r.extent.width, r.extent.height)
++            };
++            // Leave a hole at slot one: mask bits are attachment indices, not draw order.
++            td.storage_mode = StorageMode::Memoryless;
++            desc.color_attachments[2].texture = Some(device.new_texture_for_views(&td).unwrap());
++            desc.color_attachments[2].store_action = StoreAction::DontCare;
++            for load in [LoadAction::Clear, LoadAction::DontCare] {
++                desc.color_attachments[2].load_action = load;
++                assert_eq!(area(&desc), (36, 40, 20, 24), "{name}: scratch");
++            }
++            desc.color_attachments[0].load_action = LoadAction::Clear;
++            assert_eq!(area(&desc), (0, 0, 128, 128), "{name}: visible clear");
++        });
++    }
++
+     /// A narrowed `render_area_hint` preserves every pixel on a `Load + Store` pass, is ignored
+     /// when `LoadAction::Clear` is set (clearing the full attachment), and a full-extent 2D color
+     /// `Clear` transitions from `UNDEFINED` cleanly.
