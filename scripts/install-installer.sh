@@ -14,3 +14,6 @@ if [ ! -f "$B" ]; then
 fi
 dsh "mkdir -p $D/root/usr/libexec"
 dput "$B" "$D/root/usr/libexec/idroid-installd"
+if [ -f build/guest-installer/idroid-sensors.dylib ]; then
+  dput build/guest-installer/idroid-sensors.dylib "$D/root/usr/libexec/idroid-sensors.dylib"
+fi
