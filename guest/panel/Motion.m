@@ -6,8 +6,11 @@
 #import "Motion.h"
 
 // Initializers and vector ABI checked using method_getTypeEncoding on the guest.
+// Unlike the public CMQuaternion getter, this initializer takes the scalar
+// first. Verified by round-tripping single-axis rotations on the guest.
+typedef struct { double w, x, y, z; } AttitudeQuaternion;
 @interface CMAttitude (Panel)
-- (instancetype)initWithQuaternion:(CMQuaternion)q;
+- (instancetype)initWithQuaternion:(AttitudeQuaternion)q;
 @end
 @interface CMAccelerometerData (Panel)
 - (instancetype)initWithAcceleration:(Vector3)v andTimestamp:(double)t;
@@ -123,7 +126,9 @@ static PanelSubscription *subscription(id owner, int kind) {
       if (isnan(_origin)) _origin = (_frame == CMAttitudeReferenceFrameXMagneticNorthZVertical) ? M_PI_2 :
           atan2(2*(s.w*s.z + s.x*s.y), 1 - 2*(s.y*s.y + s.z*s.z));
       double c = cos(_origin / 2), k = sin(_origin / 2);
-      CMQuaternion q = {c*s.x+k*s.y, c*s.y-k*s.x, c*s.z-k*s.w, c*s.w+k*s.z};
+      AttitudeQuaternion q = {
+          .w = c*s.w + k*s.z, .x = c*s.x + k*s.y,
+          .y = c*s.y - k*s.x, .z = c*s.z - k*s.w};
       PanelMotion *m = [PanelMotion new];
       m->sample = s;
       m->orientation = [[CMAttitude alloc] initWithQuaternion:q];
