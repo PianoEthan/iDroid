@@ -35,7 +35,7 @@ final class GuestQuickActions {
     private final Ui ui;
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
-        if (SidebarHandle.ENABLED.equals(key)) updateSidebar();
+        if (SidebarHandle.ENABLED.equals(key) || SidebarHandle.RIGHT.equals(key)) updateSidebar();
     };
     private SidebarHandle handle;
     private boolean active;
@@ -62,10 +62,15 @@ final class GuestQuickActions {
     private void updateSidebar() {
         boolean enabled = active && !restarting && prefs.getBoolean(SidebarHandle.ENABLED, false);
         if (enabled && handle == null) {
-            handle = new SidebarHandle(activity, prefs, this::show);
+            handle = new SidebarHandle(activity, prefs, () -> show(true));
             handle.attach(activity.findViewById(android.R.id.content));
         }
-        if (handle != null) handle.setVisibility(enabled && dialog == null ? View.VISIBLE : View.GONE);
+        boolean visible = enabled && dialog == null;
+        if (handle != null) {
+            handle.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (visible) handle.position();
+        }
+        panel.reserveSidebar(visible && !prefs.getBoolean(SidebarHandle.RIGHT, true));
     }
 
     private void close() {
@@ -96,7 +101,7 @@ final class GuestQuickActions {
         glyph.setScaleType(ImageView.ScaleType.CENTER);
         glyph.setImageResource(icon);
         glyph.setColorFilter(activity.getColor(fg));
-        glyph.setBackground(surface(15, bg));
+        glyph.setBackground(surface(20, bg));
         item.addView(glyph, dp(40), dp(40));
         TextView text = ui.label(item, activity.getString(label), 11, ui.textPrimary);
         text.setGravity(Gravity.CENTER);
@@ -129,11 +134,14 @@ final class GuestQuickActions {
                 : n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? activity.getString(R.string.nav_mobile)
                 : n.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? activity.getString(R.string.nav_ethernet) : activity.getString(R.string.nav_network);
         if (n.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport += " · VPN";
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport += " · VPN";
         return transport + " · " + activity.getString(n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 ? R.string.nav_online : R.string.nav_limited);
     }
 
-    void show() {
+    void show() { show(false); }
+
+    private void show(boolean compact) {
         if (restarting || (dialog != null && dialog.isShowing())) return;
         boolean right = prefs.getBoolean(SidebarHandle.RIGHT, true);
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
@@ -154,78 +162,109 @@ final class GuestQuickActions {
                 return super.dispatchTouchEvent(event);
             }
         };
-        dialog.setOnDismissListener(d -> {
-            if (d == dialog) dialog = null;
-            updateSidebar();
-        });
         FrameLayout overlay = new FrameLayout(activity);
         overlay.setOnClickListener(v -> close());
         overlay.setContentDescription(activity.getString(R.string.nav_close));
-        overlay.setPadding(dp(8), dp(12), dp(8), dp(12));
+        overlay.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Rect r = SidebarHandle.safeInsets(insets);
+            v.setPadding(r.left + dp(8), r.top + dp(8), r.right + dp(8), r.bottom + dp(8));
+            return insets;
+        });
         ScrollView scroll = new ScrollView(activity);
-        scroll.setBackground(surface(28, R.color.quick_surface));
+        GradientDrawable sheet = surface(32, R.color.quick_surface);
+        sheet.setStroke(1, 0x45ffffff);
+        scroll.setBackground(sheet);
+        scroll.setElevation(dp(10));
         scroll.setClipToOutline(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(dp(84), -2,
-                Gravity.CENTER_VERTICAL | (right ? Gravity.RIGHT : Gravity.LEFT));
+        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(dp(82), -2,
+                Gravity.TOP | (right ? Gravity.RIGHT : Gravity.LEFT));
         overlay.addView(scroll, dock);
         LinearLayout rail = new LinearLayout(activity);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setPadding(dp(4), dp(10), dp(4), dp(10));
         scroll.addView(rail, -1, -2);
-        action(rail, R.drawable.ic_tray_back, R.string.nav_back, () -> {
-            if (panel.backStart(0, panel.getHeight() / 2f)) panel.backEnd(true);
-        });
         action(rail, R.drawable.nav_home, R.string.nav_home, panel::home);
         action(rail, R.drawable.ic_tray_switcher, R.string.nav_switcher, panel::appSwitcher);
-        LinearLayout control = action(rail, R.drawable.nav_control, R.string.nav_control_label, () -> guest('C'));
-        control.setContentDescription(activity.getString(R.string.nav_control_hint));
-        control.setOnLongClickListener(v -> { close(); guest('N'); return true; });
-        action(rail, R.drawable.nav_bell, R.string.nav_notifications, () -> guest('N'));
-        action(rail, R.drawable.nav_assist, R.string.nav_assist_label, () -> guest('E'))
-                .setContentDescription(activity.getString(R.string.nav_enable_assist));
-        LinearLayout wifi = action(rail, R.drawable.nav_wifi, R.string.nav_wifi_label, () -> guest('W'));
-        wifi.setTooltipText(network());
-        action(rail, R.drawable.nav_bluetooth, R.string.nav_bluetooth_label, () -> {
-            try {
-                activity.startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
-            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+        action(rail, R.drawable.nav_control, R.string.nav_control, () -> panel.pullCenter(true));
+        action(rail, R.drawable.nav_bell, R.string.nav_notifications, () -> panel.pullCenter(false));
+        action(rail, R.drawable.nav_assist, R.string.nav_assist_label, () -> guest('T'))
+                .setContentDescription(activity.getString(R.string.nav_toggle_assist));
+        if (!compact) {
+            LinearLayout wifi = action(rail, R.drawable.nav_wifi, R.string.nav_wifi, () -> guest('W'));
+            wifi.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                private final Runnable refresh = new Runnable() {
+                    @Override public void run() {
+                        wifi.setTooltipText(network());
+                        wifi.postDelayed(this, 2000);
+                    }
+                };
+                public void onViewAttachedToWindow(View view) { refresh.run(); }
+                public void onViewDetachedFromWindow(View view) { wifi.removeCallbacks(refresh); }
+            });
+            action(rail, R.drawable.nav_location, R.string.nav_location, () -> guest('L'));
+            if (Build.VERSION.SDK_INT >= 34) action(rail, R.drawable.nav_output, R.string.nav_output, () -> {
+                try {
+                    if (android.media.MediaRouter2.getInstance(activity).showSystemOutputSwitcher()) return;
+                } catch (SecurityException denied) { /* System policy. */ }
                 unavailable();
-            }
-        });
-        action(rail, R.drawable.nav_location, R.string.nav_location_label, () -> guest('L'));
-        action(rail, R.drawable.nav_switch, R.string.nav_switch_label,
-                () -> activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-        View divider = new View(activity);
-        divider.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, dp(1));
-        line.setMargins(dp(12), dp(6), dp(12), dp(6));
-        rail.addView(divider, line);
-        HoldPower power = new HoldPower();
-        tile(rail, power, R.drawable.nav_restart, R.string.nav_hold,
-                R.color.quick_error_container, R.color.quick_error);
-        power.setContentDescription(activity.getString(R.string.nav_restart));
+            });
+            HoldPower power = new HoldPower();
+            tile(rail, power, R.drawable.nav_restart, R.string.nav_restart,
+                    R.color.quick_error_container, R.color.quick_error);
+        }
+        action(rail, R.drawable.nav_switch, R.string.nav_settings,
+                () -> activity.startActivity(new Intent(activity, SettingsActivity.class)));
         LinearLayout leave = new LinearLayout(activity);
         tile(rail, leave, R.drawable.nav_exit, R.string.nav_android,
                 R.color.quick_primary, R.color.quick_on_primary);
         leave.setOnClickListener(v -> { close(); activity.moveTaskToBack(true); });
+        // A short screen scrolls. Keep the opening point aligned with the handle even
+        // when the menu has to move away from a cutout or navigation bar.
+        final int[] point = new int[2];
+        if (compact) {
+            handle.getLocationOnScreen(point);
+            point[1] += handle.getHeight() / 2;
+        }
+        overlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int[] offset = new int[2];
+            overlay.getLocationOnScreen(offset);
+            float anchor = compact ? point[1] - offset[1] : v.getHeight() / 2f;
+            float top = Math.max(v.getPaddingTop(), Math.min(anchor - scroll.getHeight() / 2f,
+                    v.getHeight() - v.getPaddingBottom() - scroll.getHeight()));
+            scroll.setY(top);
+            scroll.setPivotY(anchor - top);
+            scroll.setPivotX(right ? scroll.getWidth() - dp(8) : dp(8));
+        });
+        dialog.setOnDismissListener(d -> {
+            if (d == dialog) dialog = null;
+            updateSidebar();
+        });
         dialog.setContentView(overlay);
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(0x30000000));
         w.setWindowAnimations(0);
         w.setLayout(-1, -1);
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+        dialog.show();
         updateSidebar();
         if (Build.VERSION.SDK_INT >= 30 && w.getInsetsController() != null) {
             w.getInsetsController().setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            w.getInsetsController().hide(android.view.WindowInsets.Type.systemBars());
+            w.getInsetsController().hide(activity.hiddenBars());
+            if (activity.hiddenBars() != android.view.WindowInsets.Type.systemBars())
+                w.getInsetsController().show(android.view.WindowInsets.Type.navigationBars());
         } else {
             w.getDecorView().setSystemUiVisibility(activity.getWindow().getDecorView().getSystemUiVisibility());
         }
-        dialog.show();
-        scroll.setTranslationX((right ? 1 : -1) * dp(96));
-        scroll.animate().translationX(0).setDuration(210)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        if (compact) {
+            scroll.setScaleX(14f / 82);
+            scroll.setScaleY(.18f);
+            rail.setAlpha(0);
+            scroll.animate().scaleX(1).scaleY(1).setDuration(260)
+                    .setInterpolator(new android.view.animation.PathInterpolator(.18f, .86f, .24f, 1f)).start();
+            rail.animate().alpha(1).setStartDelay(48).setDuration(130).start();
+        }
     }
 
     private void restart() {

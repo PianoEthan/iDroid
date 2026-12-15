@@ -21,10 +21,10 @@
     <color name="glass_line">#77FFFFFF</color>
 
     <!-- Dark tonal surfaces for controls over a bright or dark guest. -->
-    <color name="quick_surface">#171D1B</color>
-    <color name="quick_container">#2A3330</color>
-    <color name="quick_primary">#A0F4CB</color>
-    <color name="quick_on_primary">#003826</color>
+    <color name="quick_surface">#F21E2026</color>
+    <color name="quick_container">#FF353841</color>
+    <color name="quick_primary">#FF3985FF</color>
+    <color name="quick_on_primary">#FFFFFFFF</color>
     <color name="quick_error">#FFB4AB</color>
     <color name="quick_error_container">#482E2E</color>
 </resources>
